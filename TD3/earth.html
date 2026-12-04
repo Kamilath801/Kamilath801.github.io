@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TD3 - Géolocalisation et 3D</title>
+  <style>
+    body { margin: 0; overflow: hidden; font-family: system-ui, sans-serif; }
+    #info {
+      position: absolute; top: 10px; left: 10px;
+      color: white; background: rgba(1,2,3,0.6);
+      padding: 8px 12px; border-radius: 6px; font-size: 14px;
+    }
+  </style>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="info">Chargement…</div>
+  <script type="module" src="./main.js"></script>
+  
+</body>
+</html>
