@@ -18,7 +18,9 @@ document.body.appendChild(renderer.domElement);
 
 
 const geometrie = new THREE.BoxGeometry(1, 1, 1);
-const materiau = new THREE.MeshBasicMaterial({ color: 0x00ff00 });
+const texture = new THREE.TextureLoader().load('./crate.gif');
+texture.colorSpace = THREE.SRGBColorSpace;
+const materiau = new THREE.MeshBasicMaterial({ map: texture });
 const cube = new THREE.Mesh(geometrie, materiau);
 cube.position.x = -1.2;
 scene.add(cube);
