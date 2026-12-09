@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>TD4 - Objets 3D géolocalisés (Three.js)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; font-family: sans-serif; }
+    /* La vidéo de la caméra est DERRIÈRE, le canvas three.js (transparent) est DEVANT */
+    #video  { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    canvas  { position: fixed; inset: 0; }
+    #info   { position: fixed; bottom: 10px; left: 10px; right: 10px; color: #fff; background: rgba(0,0,0,0.7);
+              padding: 10px; border-radius: 5px; font-size: 14px; line-height: 1.4; }
+    #start  { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+              gap: 20px; background: rgba(0,0,0,0.85); color: #fff; text-align: center; padding: 20px; z-index: 10; }
+    #start button { font-size: 20px; padding: 15px 30px; border: none; border-radius: 8px; background: #ff6a00; color: #fff; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three/build/three.module.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <video id="video" playsinline autoplay muted></video>
+  <div id="info">En attente...</div>
+  <div id="start">
+    <p>Autorisez la caméra, la localisation et l'orientation.<br>Des objets 3D vont apparaître à environ 20 m autour de vous.</p>
+    <button id="btn">Démarrer</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    const infoDiv = document.getElementById('info');
+
+    // =========================================================
+    // 1. SCÈNE THREE.JS (fond transparent pour voir la vidéo)
+    // =========================================================
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 1000);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); // alpha = transparent
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.setPixelRatio(devicePixelRatio);
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 2));
+    const soleil = new THREE.DirectionalLight(0xffffff, 2);
+    soleil.position.set(10, 20, 10);
+    scene.add(soleil);
+
+    // =========================================================
+    // 2. CONVERSION GPS (lat/lon) <-> MÈTRES LOCAUX
+    // =========================================================
+    // On prend la 1re position GPS comme origine (0,0,0) de la scène.
+    // Repère three.js choisi : X = Est, Y = Haut, -Z = Nord.
+    const R = 6371000;               // rayon de la Terre en mètres
+    const rad = THREE.MathUtils.degToRad;
+    let origine = null;              // { lat, lon }
+
+    function gpsVersLocal(lat, lon) {
+      const nord = rad(lat - origine.lat) * R;
+      const est  = rad(lon - origine.lon) * R * Math.cos(rad(origine.lat));
+      return new THREE.Vector3(est, 0, -nord);
+    }
+
+    function localVersGps(est, nord) {
+      return {
+        lat: origine.lat + THREE.MathUtils.radToDeg(nord / R),
+        lon: origine.lon + THREE.MathUtils.radToDeg(est / (R * Math.cos(rad(origine.lat))))
+      };
+    }
+
+    // =========================================================
+    // 3. LES OBJETS GÉOLOCALISÉS
+    // =========================================================
+    // Ici on les place à 20 m autour de la position de départ (pratique pour tester partout).
+    // Pour un vrai lieu, mettez directement { lat: 43.6, lon: 7.0, ... } à la place de nord/est.
+    const definitions = [
+      { nom: 'Cube rouge',   nord:  20, est:   0, geo: new THREE.BoxGeometry(3, 3, 3),           couleur: 0xff3333 },
+      { nom: 'Sphère verte', nord:   0, est:  20, geo: new THREE.SphereGeometry(2, 32, 16),      couleur: 0x33ff66 },
+      { nom: 'Cône bleu',    nord: -20, est:   0, geo: new THREE.ConeGeometry(2, 4, 32),         couleur: 0x3388ff },
+      { nom: 'Tore jaune',   nord:   0, est: -20, geo: new THREE.TorusKnotGeometry(1.5, 0.5, 100, 16), couleur: 0xffdd33 },
+    ];
+    const objets = [];
+
+    function creerObjets() {
+      for (const d of definitions) {
+        const gps = d.lat !== undefined ? d : localVersGps(d.est, d.nord); // coordonnées GPS de l'objet
+        const mesh = new THREE.Mesh(d.geo, new THREE.MeshStandardMaterial({ color: d.couleur }));
+        mesh.position.copy(gpsVersLocal(gps.lat, gps.lon));               // GPS -> position 3D
+        mesh.userData = { nom: d.nom, lat: gps.lat, lon: gps.lon };
+        scene.add(mesh);
+        objets.push(mesh);
+      }
+    }
+
+    // =========================================================
+    // 4. CAMÉRA DU TÉLÉPHONE EN FOND
+    // =========================================================
+    async function demarrerVideo() {
+      const video = document.getElementById('video');
+      video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    }
+
+    // =========================================================
+    // 5. GPS : position de l'utilisateur -> position de la caméra 3D
+    // =========================================================
+    let positionCible = new THREE.Vector3();
+    let gpsTexte = 'GPS : en attente...';
+
+    function demarrerGPS() {
+      navigator.geolocation.watchPosition(pos => {
+        const { latitude, longitude, accuracy } = pos.coords;
+        if (!origine) {                       // première position = origine de la scène
+          origine = { lat: latitude, lon: longitude };
+          creerObjets();
+        }
+        positionCible = gpsVersLocal(latitude, longitude);
+        gpsTexte = `GPS : ${latitude.toFixed(5)}, ${longitude.toFixed(5)} (±${Math.round(accuracy)} m)`;
+      }, err => {
+        gpsTexte = 'GPS : erreur - ' + err.message;
+      }, { enableHighAccuracy: true });
+    }
+
+    // =========================================================
+    // 6. ORIENTATION : alpha/beta/gamma -> rotation de la caméra 3D
+    // =========================================================
+    // Contrairement à l'exemple Babylon (seulement le cap), on utilise les 3 angles :
+    // on peut donc aussi regarder vers le haut / le bas.
+    const euler = new THREE.Euler();
+    const qCible = new THREE.Quaternion();
+    const qTmp = new THREE.Quaternion();
+    const qAxeX = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)); // -90° autour de X : la caméra regarde "à travers" l'écran
+    const axeZ = new THREE.Vector3(0, 0, 1);
+    let cap = 0;
+
+    function majOrientation(alpha, beta, gamma) {
+      const angleEcran = rad(screen.orientation?.angle || 0);
+      euler.set(rad(beta), rad(alpha), -rad(gamma), 'YXZ');
+      qCible.setFromEuler(euler);
+      qCible.multiply(qAxeX);
+      qCible.multiply(qTmp.setFromAxisAngle(axeZ, -angleEcran)); // compense portrait / paysage
+      cap = (360 - alpha + 360) % 360;   // alpha tourne dans le sens inverse d'une boussole
+    }
+
+    function demarrerOrientation() {
+      if ('ondeviceorientationabsolute' in window) {          // Android / Chrome : alpha absolu (0 = Nord)
+        addEventListener('deviceorientationabsolute', e => {
+          if (e.alpha !== null) majOrientation(e.alpha, e.beta, e.gamma);
+        });
+      } else {                                                // iPhone / Safari : boussole fournie à part
+        addEventListener('deviceorientation', e => {
+          if (e.webkitCompassHeading !== undefined) majOrientation(360 - e.webkitCompassHeading, e.beta, e.gamma);
+        });
+      }
+    }
+
+    // =========================================================
+    // 7. DÉMARRAGE (un clic est obligatoire pour les permissions, surtout sur iPhone)
+    // =========================================================
+    document.getElementById('btn').addEventListener('click', async () => {
+      try {
+        if (typeof DeviceOrientationEvent?.requestPermission === 'function') {
+          await DeviceOrientationEvent.requestPermission();
+        }
+        await demarrerVideo();
+        demarrerGPS();
+        demarrerOrientation();
+        document.getElementById('start').style.display = 'none';
+      } catch (e) {
+        infoDiv.innerHTML = '<strong>Erreur :</strong> ' + e.message + ' (la page doit être en HTTPS)';
+      }
+    });
+
+    // =========================================================
+    // 8. BOUCLE D'ANIMATION
+    // =========================================================
+    renderer.setAnimationLoop(() => {
+      // Lissage : on se rapproche doucement de la cible (le GPS et la boussole sont bruités)
+      camera.quaternion.slerp(qCible, 0.15);
+      camera.position.lerp(positionCible, 0.05);
+
+      // Les objets tournent sur eux-mêmes
+      for (const o of objets) o.rotation.y += 0.01;
+
+      // Objet le plus proche
+      let texteProche = '';
+      if (objets.length) {
+        const proche = objets.reduce((a, b) =>
+          a.position.distanceTo(camera.position) < b.position.distanceTo(camera.position) ? a : b);
+        texteProche = `<br>Plus proche : ${proche.userData.nom} à ${proche.position.distanceTo(camera.position).toFixed(1)} m`;
+      }
+      infoDiv.innerHTML = `${gpsTexte}<br>Cap : ${cap.toFixed(0)}°${texteProche}`;
+
+      renderer.render(scene, camera);
+    });
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+  </script>
+</body>
+</html>
